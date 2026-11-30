@@ -46,6 +46,9 @@ before(async () => {
   });
   process.env.ML_SERVICE_URL = ''; // vacía (no borrada): dotenv no la sobrescribe con la del .env
   process.env.DATABASE_URL = ''; // tendría prioridad sobre los DB_* de la base de pruebas
+  // Las claves reales de Flow del .env local no deben usarse: la prueba de pagos parte "sin credenciales".
+  process.env.FLOW_API_KEY = '';
+  process.env.FLOW_SECRET_KEY = '';
 
   const { Client } = require('pg');
   const admin = new Client({ connectionString: url });
@@ -107,7 +110,7 @@ test('gestión deportiva: categoría, torneo con cupos, equipos y validaciones',
 
   const torneo = await api('POST', '/torneos', {
     token: tokens.organizador,
-    body: { nombre: 'Copa Test', categoria: 'Sub-20', cupos: 2, estado: 'INSCRIPCIONES', fecha_inicio: '2026-03-01', fecha_fin: '2026-06-30', costo_inscripcion: 15000 },
+    body: { nombre: 'Copa Test', deporte: 'FUTBOL', categoria: 'Sub-20', cupos: 2, estado: 'INSCRIPCIONES', fecha_inicio: '2026-03-01', fecha_fin: '2026-06-30', costo_inscripcion: 15000 },
   });
   assert.equal(torneo.status, 201, JSON.stringify(torneo.body));
   ctx.torneo = torneo.body;
@@ -455,7 +458,7 @@ test('planes: el espectador no ve estadísticas avanzadas; con el plan Ultra se 
 test('propiedad: el organizador Ultra gestiona solo sus torneos', opts, async () => {
   const torneo = await api('POST', '/torneos', {
     token: tokens.ultra,
-    body: { nombre: 'Liga Ultra', categoria: 'Adulto', cupos: 4, estado: 'ACTIVO', fecha_inicio: '2026-03-01' },
+    body: { nombre: 'Liga Ultra', deporte: 'FUTBOL', categoria: 'Adulto', cupos: 4, estado: 'ACTIVO', fecha_inicio: '2026-03-01' },
   });
   assert.equal(torneo.status, 201, JSON.stringify(torneo.body));
   assert.ok(torneo.body.organizador_id);
@@ -545,4 +548,114 @@ test('oficiales: informe arbitral, liquidación sin doble pago, pago y confirmac
   assert.equal(pagada.body.estado, 'PAGADA');
   const recibida = await api('POST', `/liquidaciones/${liq.body.id}/confirmar`, { token: tokenArbitro, body: { conforme: true } });
   assert.equal(recibida.body.estado, 'RECIBIDA');
+});
+
+test('básquetbol: reloj, cuartos, canastas de 1-2-3, 5 faltas, cambios, sin empate y prórroga', opts, async () => {
+  const t = tokens.admin;
+  const torneo = await api('POST', '/torneos', { token: t, body: { nombre: 'Liga Básquet Test', categoria: 'Adulto', cupos: 4, estado: 'ACTIVO', fecha_inicio: '2026-03-01' } });
+  assert.equal(torneo.status, 201, JSON.stringify(torneo.body));
+  assert.equal(torneo.body.deporte, 'BASQUETBOL', 'el básquetbol es el deporte por defecto');
+
+  const team = async (nombre) => (await api('POST', '/equipos', { token: t, body: { nombre, torneo_id: torneo.body.id } })).body;
+  const home = await team('Toros Test');
+  const away = await team('Cóndores Test');
+  const roster = async (equipo) => {
+    const ids = [];
+    for (let i = 0; i < 7; i += 1) {
+      const r = await api('POST', '/jugadores', { token: t, body: { nombre: `Basquetbolista ${i} ${equipo.nombre}`, numero: i, posicion: 'Base', equipo_id: equipo.id } });
+      assert.equal(r.status, 201, JSON.stringify(r.body));
+      ids.push(r.body.id);
+    }
+    return ids;
+  };
+  const h = await roster(home); // incluye el número 0
+  const a = await roster(away);
+
+  const partido = await api('POST', '/partidos', {
+    token: t, body: { torneo_id: torneo.body.id, jornada: 1, equipo_local: home.id, equipo_visita: away.id, fecha: '2026-03-10', hora: '20:00', cancha: 'Gimnasio Municipal' },
+  });
+  assert.equal(partido.status, 201, JSON.stringify(partido.body));
+  const id = partido.body.id;
+  const ev = (body) => api('POST', `/partidos/${id}/eventos`, { token: t, body });
+  const reloj = (accion) => api('POST', `/partidos/${id}/reloj`, { token: t, body: { accion } });
+
+  assert.equal((await api('POST', `/partidos/${id}/iniciar`, { token: t, body: { alineacion: { home: h.slice(0, 6), away: a.slice(0, 5) } } })).status, 400, 'máximo 5 en cancha');
+  const start = await api('POST', `/partidos/${id}/iniciar`, { token: t, body: { alineacion: { home: h.slice(0, 5), away: a.slice(0, 5) } } });
+  assert.equal(start.status, 200, JSON.stringify(start.body));
+  assert.equal(start.body.periodo, 1);
+  assert.equal(start.body.reloj_inicio, null, 'el reloj parte detenido');
+
+  const enMarcha = await reloj('iniciar');
+  assert.ok(enMarcha.body.reloj_inicio, 'el reloj queda en marcha');
+  assert.equal((await api('POST', `/partidos/${id}/periodo`, { token: t })).status, 409, 'no se cambia de cuarto con el reloj en marcha');
+  assert.equal((await api('PUT', `/partidos/${id}/minuto`, { token: t, body: { minuto: 5 } })).status, 400, 'en básquetbol no se fija el minuto a mano');
+
+  assert.equal((await ev({ tipo: 'GOL', lado: 'LOCAL', jugador_id: h[0] })).status, 400, 'un gol no es un evento de básquetbol');
+  assert.equal((await ev({ tipo: 'CANASTA', valor: 4, lado: 'LOCAL', jugador_id: h[0] })).status, 400);
+  const triple = await ev({ tipo: 'CANASTA', valor: 3, lado: 'LOCAL', jugador_id: h[0], asistencia_id: h[1] });
+  assert.equal(triple.status, 201, JSON.stringify(triple.body));
+  assert.equal(triple.body[0].periodo, 1);
+  assert.equal(triple.body[0].valor, 3);
+  assert.equal((await ev({ tipo: 'CANASTA', valor: 2, lado: 'VISITA', jugador_id: a[0] })).status, 201);
+  assert.equal((await ev({ tipo: 'CANASTA', valor: 1, lado: 'LOCAL', jugador_id: h[2] })).status, 201);
+  assert.equal((await ev({ tipo: 'CANASTA', valor: 2, lado: 'LOCAL', jugador_id: h[6] })).status, 409, 'un suplente no anota');
+  assert.equal((await ev({ tipo: 'TIEMPO_MUERTO', lado: 'VISITA' })).status, 201, 'el tiempo muerto es del equipo');
+
+  // 5 faltas: el jugador queda fuera del partido.
+  for (let i = 1; i <= 4; i += 1) assert.equal((await ev({ tipo: 'FALTA', lado: 'VISITA', jugador_id: a[1] })).status, 201);
+  const quinta = await ev({ tipo: 'FALTA', lado: 'VISITA', jugador_id: a[1] });
+  assert.equal(quinta.body[0].descripcion, 'FUERA_POR_FALTAS');
+  assert.equal((await ev({ tipo: 'CANASTA', valor: 2, lado: 'VISITA', jugador_id: a[1] })).status, 409, 'fuera por faltas no puede anotar');
+  assert.equal((await ev({ tipo: 'SUSTITUCION', lado: 'VISITA', jugador_id: a[2], relacionado_id: a[1] })).status, 409, 'tampoco puede volver a entrar');
+
+  // Cambios ilimitados y con reingreso.
+  assert.equal((await ev({ tipo: 'SUSTITUCION', lado: 'LOCAL', jugador_id: h[0], relacionado_id: h[5] })).status, 201);
+  assert.equal((await ev({ tipo: 'SUSTITUCION', lado: 'LOCAL', jugador_id: h[5], relacionado_id: h[0] })).status, 201, 'en básquetbol se puede volver a entrar');
+
+  // Deshacer una canasta descuenta sus puntos.
+  assert.equal((await ev({ tipo: 'CANASTA', valor: 3, lado: 'VISITA', jugador_id: a[0] })).status, 201);
+  assert.equal((await api('DELETE', `/partidos/${id}/eventos/ultimo`, { token: t })).status, 204);
+  const actual = (await api('GET', '/partidos')).body.find((p) => p.id === id);
+  assert.equal(actual.goles_local, 4);
+  assert.equal(actual.goles_visita, 2);
+
+  // Cuartos: se pasa al siguiente con el reloj detenido.
+  const pausa = await reloj('pausar');
+  assert.equal(pausa.body.reloj_inicio, null);
+  for (const esperado of [2, 3, 4]) {
+    const sig = await api('POST', `/partidos/${id}/periodo`, { token: t });
+    assert.equal(sig.status, 200, JSON.stringify(sig.body));
+    assert.equal(sig.body.periodo, esperado);
+  }
+  assert.equal((await api('POST', `/partidos/${id}/periodo`, { token: t })).status, 409, 'sin empate no hay prórroga');
+
+  // Empate: no se puede cerrar; se juega la prórroga.
+  assert.equal((await ev({ tipo: 'CANASTA', valor: 2, lado: 'VISITA', jugador_id: a[0] })).status, 201);
+  assert.equal((await api('POST', `/partidos/${id}/finalizar`, { token: t })).status, 409, 'en básquetbol no hay empates');
+  const prorroga = await api('POST', `/partidos/${id}/periodo`, { token: t });
+  assert.equal(prorroga.body.periodo, 5);
+  assert.equal((await ev({ tipo: 'CANASTA', valor: 2, lado: 'LOCAL', jugador_id: h[3] })).status, 201);
+  const fin = await api('POST', `/partidos/${id}/finalizar`, { token: t });
+  assert.equal(fin.status, 200, JSON.stringify(fin.body));
+  assert.equal(fin.body.goles_local, 6);
+  assert.equal(fin.body.goles_visita, 4);
+
+  // Tabla FIBA: 2 puntos por ganar y 1 por perder.
+  const tabla = await api('GET', `/estadisticas/posiciones?torneo_id=${torneo.body.id}`);
+  assert.equal(tabla.body.find((r) => r.equipo_id === home.id).pts, 2);
+  assert.equal(tabla.body.find((r) => r.equipo_id === away.id).pts, 1);
+  const anotadores = await api('GET', `/estadisticas/goleadores?torneo_id=${torneo.body.id}`, { token: t });
+  const top = anotadores.body.find((r) => r.jugador_id === h[0]);
+  assert.equal(top.total, 3);
+  assert.equal(top.triples, 1);
+  const fair = await api('GET', `/estadisticas/fair-play?torneo_id=${torneo.body.id}`, { token: t });
+  assert.equal(fair.body.find((r) => r.equipo_id === away.id).faltas, 5);
+
+  // Predicción sin empate.
+  await api('POST', '/partidos', { token: t, body: { torneo_id: torneo.body.id, jornada: 2, equipo_local: away.id, equipo_visita: home.id, fecha: '2026-03-17', hora: '20:00', cancha: 'Gimnasio Municipal' } });
+  const pred = await api('GET', `/estadisticas/predicciones?torneo_id=${torneo.body.id}`, { token: t });
+  assert.equal(pred.body.length, 1);
+  assert.equal(pred.body[0].empate, 0);
+  assert.equal(pred.body[0].modelo, 'puntos-normal-node');
+  assert.ok(Math.abs(pred.body[0].local + pred.body[0].visita - 1) < 1e-6);
 });

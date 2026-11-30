@@ -66,8 +66,63 @@ function localPoisson(history, fixtures) {
   });
 }
 
-async function predict(history, fixtures) {
+// Básquetbol: puntos esperados con la misma idea de ataque/defensa, y probabilidad de ganar con una
+// distribución normal de la diferencia final (no hay empates: la prórroga decide).
+const BASKET_HOME_EDGE = 2.5; // puntos de ventaja por jugar de local
+const BASKET_MARGIN_SD = 11; // desviación típica de la diferencia de puntos
+
+function normalCdf(x) {
+  // Aproximación de Abramowitz-Stegun (error < 1e-7).
+  const t = 1 / (1 + 0.2316419 * Math.abs(x));
+  const d = 0.3989423 * Math.exp((-x * x) / 2);
+  const p = d * t * (0.3193815 + t * (-0.3565638 + t * (1.781478 + t * (-1.821256 + t * 1.330274))));
+  return x > 0 ? 1 - p : p;
+}
+
+function basketballPrediction(history, fixtures) {
+  const table = new Map();
+  const row = (id) => {
+    if (!table.has(id)) table.set(id, { pf: 0, pc: 0, pj: 0 });
+    return table.get(id);
+  };
+  let points = 0;
+  for (const m of history) {
+    const h = row(m.local);
+    const a = row(m.visita);
+    h.pf += m.goles_local; h.pc += m.goles_visita; h.pj += 1;
+    a.pf += m.goles_visita; a.pc += m.goles_local; a.pj += 1;
+    points += m.goles_local + m.goles_visita;
+  }
+  const avg = history.length ? points / (2 * history.length) : 70;
+  const strength = (id) => {
+    const r = table.get(id) ?? { pf: 0, pc: 0, pj: 0 };
+    return {
+      attack: (r.pf + SMOOTHING * avg) / (r.pj + SMOOTHING) / avg,
+      defense: (r.pc + SMOOTHING * avg) / (r.pj + SMOOTHING) / avg,
+    };
+  };
+  return fixtures.map((f) => {
+    const h = strength(f.local);
+    const a = strength(f.visita);
+    const expectedHome = avg * h.attack * a.defense + BASKET_HOME_EDGE / 2;
+    const expectedAway = avg * a.attack * h.defense - BASKET_HOME_EDGE / 2;
+    const local = normalCdf((expectedHome - expectedAway) / BASKET_MARGIN_SD);
+    return {
+      partido_id: f.id,
+      local,
+      empate: 0,
+      visita: 1 - local,
+      goles_esperados_local: expectedHome,
+      goles_esperados_visita: expectedAway,
+      modelo: 'puntos-normal-node',
+    };
+  });
+}
+
+async function predict(history, fixtures, deporte = 'FUTBOL') {
   if (fixtures.length === 0) return [];
+  // El microservicio de ML está entrenado para goles de fútbol.
+  if (deporte === 'BASQUETBOL') return basketballPrediction(history, fixtures);
   const url = process.env.ML_SERVICE_URL;
   if (url) {
     try {
@@ -89,4 +144,4 @@ async function predict(history, fixtures) {
   return localPoisson(history, fixtures);
 }
 
-module.exports = { predict, localPoisson, outcome };
+module.exports = { predict, localPoisson, outcome, basketballPrediction };

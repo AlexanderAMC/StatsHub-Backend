@@ -83,6 +83,8 @@ router.post('/partidos/:id/recordatorio', ...can(P.SCHEDULE_MATCHES), partidos.r
 // ---------- Acta digital ----------
 router.post('/partidos/:id/iniciar', ...can(P.RECORD_MATCHES), partidos.iniciarPartido);
 router.put('/partidos/:id/minuto', ...can(P.RECORD_MATCHES), partidos.setMinuto);
+router.post('/partidos/:id/reloj', ...can(P.RECORD_MATCHES), partidos.relojPartido);
+router.post('/partidos/:id/periodo', ...can(P.RECORD_MATCHES), partidos.siguientePeriodo);
 router.post('/partidos/:id/eventos', ...can(P.RECORD_MATCHES), partidos.addEvento);
 router.delete('/partidos/:id/eventos/ultimo', ...can(P.RECORD_MATCHES), partidos.undoUltimoEvento);
 router.post('/partidos/:id/finalizar', ...can(P.RECORD_MATCHES), partidos.finalizarPartido);

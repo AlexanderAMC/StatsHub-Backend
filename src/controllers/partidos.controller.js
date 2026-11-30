@@ -8,26 +8,31 @@ const { ROLES } = require('../config/roles');
 const { isUuid } = require('../utils/validators');
 const { isLeagueManager, assertTournamentAccess, assertMatchAccess, forbidden } = require('../utils/scope');
 
-const MAX_SUBSTITUTIONS = 5;
+const { sportOf, periodLength, elapsedSeconds, eventMinute } = require('../config/sports');
+
 const MAX_MINUTE = 130;
-const EVENT_TYPES = ['GOL', 'AMARILLA', 'ROJA', 'SUSTITUCION', 'LESION'];
 const SIDES = { LOCAL: 'home', VISITA: 'away' };
 const DOUBLE_YELLOW = 'DOBLE_AMARILLA';
+const FOULED_OUT = 'FUERA_POR_FALTAS';
+const DISQUALIFIED = 'DESCALIFICADO';
 
+// servidor_ahora permite al frontend corregir la diferencia de hora al dibujar el reloj en vivo.
 const MATCH_SQL = `
   SELECT p.id, p.torneo_id, p.jornada, p.equipo_local, p.equipo_visita, p.fecha_partido, p.cancha, p.estado,
          p.arbitro_id, p.estadigrafo_id, p.minuto, p.alineacion, p.iniciado_en, p.acta_cerrada_en,
-         p.doble_funcion, p.acta_validada_en,
+         p.doble_funcion, p.acta_validada_en, p.periodo, p.reloj_segundos, p.reloj_inicio, now() AS servidor_ahora,
+         t.deporte,
          el.nombre AS equipo_local_nombre, ev.nombre AS equipo_visita_nombre,
          COALESCE(r.goles_local, 0) AS goles_local, COALESCE(r.goles_visita, 0) AS goles_visita
   FROM deportivo.partidos p
+  JOIN deportivo.torneos t ON t.id = p.torneo_id
   JOIN deportivo.equipos el ON p.equipo_local = el.id
   JOIN deportivo.equipos ev ON p.equipo_visita = ev.id
   LEFT JOIN deportivo.resultados r ON p.id = r.partido_id`;
 
 const EVENT_SQL = `
   SELECT id, partido_id, jugador_id, asistencia_jugador_id, relacionado_jugador_id, tipo_evento, lado, minuto,
-         descripcion, creado_en
+         periodo, valor, descripcion, creado_en
   FROM deportivo.eventos_partido`;
 
 const listPartidos = async (req, res) => {
@@ -37,17 +42,21 @@ const listPartidos = async (req, res) => {
 
 async function getPartido(id, db = pool, { lock = false } = {}) {
   const { rows } = await db.query(
-    lock ? 'SELECT * FROM deportivo.partidos WHERE id = $1 FOR UPDATE' : `${MATCH_SQL} WHERE p.id = $1`,
+    lock
+      ? `SELECT p.*, t.deporte FROM deportivo.partidos p JOIN deportivo.torneos t ON t.id = p.torneo_id
+         WHERE p.id = $1 FOR UPDATE OF p`
+      : `${MATCH_SQL} WHERE p.id = $1`,
     [id]
   );
   return rows[0] ?? null;
 }
 
+// Orden cronológico real (en básquetbol el minuto se reinicia en cada cuarto).
 const listEventos = async (req, res) => {
   const partidoId = req.query.partido_id ? positiveInt(req.query.partido_id, 'El partido') : null;
   const { rows } = partidoId
-    ? await pool.query(`${EVENT_SQL} WHERE partido_id = $1 ORDER BY minuto, id`, [partidoId])
-    : await pool.query(`${EVENT_SQL} ORDER BY partido_id, minuto, id`);
+    ? await pool.query(`${EVENT_SQL} WHERE partido_id = $1 ORDER BY id`, [partidoId])
+    : await pool.query(`${EVENT_SQL} ORDER BY partido_id, id`);
   res.json(rows);
 };
 
@@ -263,7 +272,7 @@ const iniciarPartido = async (req, res) => {
   const id = positiveInt(req.params.id, 'El id');
   const home = parseIdList(req.body?.alineacion?.home ?? [], 'La alineación local');
   const away = parseIdList(req.body?.alineacion?.away ?? [], 'La alineación visita');
-  if (home.length === 0 || away.length === 0) throw badRequest('Cada equipo necesita al menos un jugador convocado');
+  if (home.length === 0 || away.length === 0) throw badRequest('Cada equipo necesita al menos un jugador en cancha');
 
   await withTransaction(async (db) => {
     const partido = await getPartido(id, db, { lock: true });
@@ -271,13 +280,19 @@ const iniciarPartido = async (req, res) => {
     if (partido.estado !== 'PROGRAMADO') throw conflict('Solo se pueden iniciar partidos programados');
     await assertActaAccess(req, partido);
     assertMatchDay(req, partido);
+    const sport = sportOf(partido.deporte);
+    if (sport.maxOnCourt && (home.length > sport.maxOnCourt || away.length > sport.maxOnCourt)) {
+      throw badRequest(`En ${sport.label.toLowerCase()} cada equipo parte con un máximo de ${sport.maxOnCourt} jugadores en cancha`);
+    }
     const [rosterHome, rosterAway] = await Promise.all([rosterIds(db, partido.equipo_local), rosterIds(db, partido.equipo_visita)]);
     if (!home.every((j) => rosterHome.includes(j)) || !away.every((j) => rosterAway.includes(j))) {
-      throw badRequest('La convocatoria incluye jugadores que no pertenecen al equipo');
+      throw badRequest('La alineación incluye jugadores que no pertenecen al equipo');
     }
+    // El reloj parte detenido: se pone en marcha con "Iniciar" (POST /partidos/:id/reloj).
     await db.query(
       `UPDATE deportivo.partidos
-       SET estado = 'EN_CURSO', minuto = 0, alineacion = $1, iniciado_en = now(), actualizado_en = now()
+       SET estado = 'EN_CURSO', minuto = 0, periodo = 1, reloj_segundos = 0, reloj_inicio = NULL,
+           alineacion = $1, iniciado_en = now(), actualizado_en = now()
        WHERE id = $2`,
       [JSON.stringify({ home, away }), id]
     );
@@ -293,6 +308,66 @@ const iniciarPartido = async (req, res) => {
   res.json(await getPartido(id));
 };
 
+// Reloj del acta: solo se pone en marcha o se detiene; el tiempo lo lleva el servidor.
+const relojPartido = async (req, res) => {
+  const id = positiveInt(req.params.id, 'El id');
+  const accion = String(req.body?.accion ?? '').toLowerCase();
+  if (!['iniciar', 'pausar'].includes(accion)) throw badRequest("La acción debe ser 'iniciar' o 'pausar'");
+
+  await withTransaction(async (db) => {
+    const partido = await getPartido(id, db, { lock: true });
+    if (!partido) throw notFound('Partido no encontrado');
+    assertLive(partido);
+    await assertActaAccess(req, partido);
+    const elapsed = elapsedSeconds(partido);
+    if (accion === 'iniciar') {
+      if (partido.reloj_inicio) return; // ya estaba en marcha
+      if (sportOf(partido.deporte).countdown && elapsed >= periodLength(partido.deporte, partido.periodo)) {
+        throw conflict('El cuarto terminó: pasa al siguiente cuarto para seguir');
+      }
+      await db.query(
+        'UPDATE deportivo.partidos SET reloj_segundos = $1, reloj_inicio = now(), actualizado_en = now() WHERE id = $2',
+        [elapsed, id]
+      );
+    } else {
+      await db.query(
+        'UPDATE deportivo.partidos SET reloj_segundos = $1, reloj_inicio = NULL, minuto = $2, actualizado_en = now() WHERE id = $3',
+        [elapsed, eventMinute(partido), id]
+      );
+    }
+  });
+  changed(id);
+  res.json(await getPartido(id));
+};
+
+// Básquetbol: pasa al siguiente cuarto (o a la prórroga si el partido está empatado al final del 4.º).
+const siguientePeriodo = async (req, res) => {
+  const id = positiveInt(req.params.id, 'El id');
+  await withTransaction(async (db) => {
+    const partido = await getPartido(id, db, { lock: true });
+    if (!partido) throw notFound('Partido no encontrado');
+    assertLive(partido);
+    await assertActaAccess(req, partido);
+    const sport = sportOf(partido.deporte);
+    if (!sport.countdown) throw badRequest('El fútbol no se juega por cuartos');
+    const length = periodLength(partido.deporte, partido.periodo);
+    if (partido.reloj_inicio && elapsedSeconds(partido) < length) throw conflict('Detén el reloj antes de pasar al siguiente cuarto');
+    if (partido.periodo >= sport.regularPeriods) {
+      const { rows } = await db.query('SELECT goles_local, goles_visita FROM deportivo.resultados WHERE partido_id = $1', [id]);
+      const r = rows[0] ?? { goles_local: 0, goles_visita: 0 };
+      if (r.goles_local !== r.goles_visita) throw conflict('El partido no está empatado: no corresponde prórroga. Cierra el acta.');
+    }
+    await db.query(
+      `UPDATE deportivo.partidos SET periodo = periodo + 1, reloj_segundos = 0, reloj_inicio = NULL, minuto = 0, actualizado_en = now()
+       WHERE id = $1`,
+      [id]
+    );
+  });
+  changed(id);
+  res.json(await getPartido(id));
+};
+
+// Corrección manual del minuto (fútbol): mueve el reloj a ese minuto, sin cambiar si está en marcha o detenido.
 const setMinuto = async (req, res) => {
   const id = positiveInt(req.params.id, 'El id');
   const minuto = Number(req.body?.minuto);
@@ -301,21 +376,37 @@ const setMinuto = async (req, res) => {
   if (!partido) throw notFound('Partido no encontrado');
   assertLive(partido);
   await assertActaAccess(req, partido);
-  await pool.query('UPDATE deportivo.partidos SET minuto = $1, actualizado_en = now() WHERE id = $2', [minuto, id]);
+  if (sportOf(partido.deporte).countdown) throw badRequest('En básquetbol el tiempo se controla con el reloj del cuarto');
+  await pool.query(
+    `UPDATE deportivo.partidos
+     SET minuto = $1, reloj_segundos = $2, reloj_inicio = CASE WHEN reloj_inicio IS NULL THEN NULL ELSE now() END,
+         actualizado_en = now()
+     WHERE id = $3`,
+    [minuto, minuto * 60, id]
+  );
   changed(id);
   res.json({ id, minuto });
 };
 
-// Estado del partido según los eventos ya registrados: quién está en cancha, expulsados, amarillas y cambios.
+// Estado del partido según los eventos ya registrados (en orden real): quién está en cancha, expulsados,
+// tarjetas, faltas y cambios.
 async function matchState(db, partido) {
-  const { rows: events } = await db.query(`${EVENT_SQL} WHERE partido_id = $1 ORDER BY minuto, id`, [partido.id]);
+  const sport = sportOf(partido.deporte);
+  const { rows: events } = await db.query(`${EVENT_SQL} WHERE partido_id = $1 ORDER BY id`, [partido.id]);
   const lineup = partido.alineacion ?? { home: [], away: [] };
   const state = {
     onField: { home: new Set(lineup.home), away: new Set(lineup.away) },
     used: { home: new Set(lineup.home), away: new Set(lineup.away) },
     subs: { home: 0, away: 0 },
     yellows: new Map(),
+    fouls: new Map(), // faltas personales + técnicas (básquetbol)
+    technicals: new Map(),
     sentOff: new Set(),
+  };
+  const bump = (map, key) => map.set(key, (map.get(key) ?? 0) + 1);
+  const sendOff = (side, playerId) => {
+    state.sentOff.add(playerId);
+    state.onField[side].delete(playerId);
   };
   for (const e of events) {
     const side = SIDES[e.lado];
@@ -328,70 +419,104 @@ async function matchState(db, partido) {
       }
       state.subs[side] += 1;
     } else if (e.tipo_evento === 'AMARILLA') {
-      state.yellows.set(e.jugador_id, (state.yellows.get(e.jugador_id) ?? 0) + 1);
+      bump(state.yellows, e.jugador_id);
     } else if (e.tipo_evento === 'ROJA') {
-      state.sentOff.add(e.jugador_id);
-      state.onField[side].delete(e.jugador_id);
+      sendOff(side, e.jugador_id);
+    } else if (e.tipo_evento === 'FALTA' || e.tipo_evento === 'FALTA_TECNICA') {
+      bump(state.fouls, e.jugador_id);
+      if (e.tipo_evento === 'FALTA_TECNICA') bump(state.technicals, e.jugador_id);
+      if ((state.fouls.get(e.jugador_id) ?? 0) >= sport.foulLimit || (state.technicals.get(e.jugador_id) ?? 0) >= sport.technicalLimit) {
+        sendOff(side, e.jugador_id);
+      }
     }
   }
   return state;
 }
 
+function parseEvento(body, sport) {
+  const tipo = String(body?.tipo ?? '').toUpperCase();
+  if (!sport.events.includes(tipo)) throw badRequest(`Ese tipo de evento no corresponde a un partido de ${sport.label.toLowerCase()}`);
+  const lado = String(body?.lado ?? '').toUpperCase();
+  if (!SIDES[lado]) throw badRequest("El lado debe ser 'LOCAL' o 'VISITA'");
+  // El tiempo muerto es del equipo: no lleva jugador.
+  const jugadorId = tipo === 'TIEMPO_MUERTO' ? null : positiveInt(body?.jugador_id, 'El jugador');
+  const scores = tipo === sport.scoringEvent;
+  const valor = tipo === 'CANASTA' ? Number(body?.valor) : null;
+  if (tipo === 'CANASTA' && ![1, 2, 3].includes(valor)) throw badRequest('La canasta vale 1, 2 o 3 puntos');
+  const asistenciaId = scores && body?.asistencia_id ? positiveInt(body.asistencia_id, 'El asistente') : null;
+  const relacionadoId = tipo === 'SUSTITUCION' ? positiveInt(body?.relacionado_id, 'El jugador que entra') : null;
+  return { tipo, lado, jugadorId, valor, asistenciaId, relacionadoId, scores };
+}
+
 const addEvento = async (req, res) => {
   const id = positiveInt(req.params.id, 'El id');
-  const tipo = String(req.body?.tipo ?? '').toUpperCase();
-  if (!EVENT_TYPES.includes(tipo)) throw badRequest('Tipo de evento inválido');
-  const lado = String(req.body?.lado ?? '').toUpperCase();
-  if (!SIDES[lado]) throw badRequest("El lado debe ser 'LOCAL' o 'VISITA'");
-  const jugadorId = positiveInt(req.body?.jugador_id, 'El jugador');
-  const asistenciaId = tipo === 'GOL' && req.body?.asistencia_id ? positiveInt(req.body.asistencia_id, 'El asistente') : null;
-  const relacionadoId = tipo === 'SUSTITUCION' ? positiveInt(req.body?.relacionado_id, 'El jugador que entra') : null;
 
   const created = await withTransaction(async (db) => {
     const partido = await getPartido(id, db, { lock: true });
     if (!partido) throw notFound('Partido no encontrado');
     assertLive(partido);
     await assertActaAccess(req, partido);
-    const side = SIDES[lado];
+    const sport = sportOf(partido.deporte);
+    const ev = parseEvento(req.body, sport);
+    const side = SIDES[ev.lado];
     const equipoId = side === 'home' ? partido.equipo_local : partido.equipo_visita;
     const roster = await rosterIds(db, equipoId);
     const state = await matchState(db, partido);
+    const onField = state.onField[side];
 
-    if (!roster.includes(jugadorId)) throw badRequest('El jugador no pertenece a ese equipo');
-    if (state.sentOff.has(jugadorId)) throw conflict('El jugador fue expulsado y no puede registrar más eventos');
-    if (tipo === 'SUSTITUCION') {
-      if (!state.onField[side].has(jugadorId)) throw conflict('El jugador que sale no está en cancha');
-      if (!roster.includes(relacionadoId)) throw badRequest('El jugador que entra no pertenece al equipo');
-      if (state.used[side].has(relacionadoId)) throw conflict('El jugador que entra ya participó en el partido');
-      if (state.subs[side] >= MAX_SUBSTITUTIONS) throw conflict(`Se alcanzó el máximo de ${MAX_SUBSTITUTIONS} sustituciones`);
-    } else if (['GOL', 'AMARILLA', 'ROJA'].includes(tipo) && !state.onField[side].has(jugadorId)) {
+    if (ev.jugadorId !== null) {
+      if (!roster.includes(ev.jugadorId)) throw badRequest('El jugador no pertenece a ese equipo');
+      if (state.sentOff.has(ev.jugadorId)) throw conflict('El jugador ya no puede participar en el partido (expulsado o fuera por faltas)');
+    }
+    if (ev.tipo === 'SUSTITUCION') {
+      if (!onField.has(ev.jugadorId)) throw conflict('El jugador que sale no está en cancha');
+      if (!roster.includes(ev.relacionadoId)) throw badRequest('El jugador que entra no pertenece al equipo');
+      if (onField.has(ev.relacionadoId)) throw conflict('El jugador que entra ya está en cancha');
+      if (state.sentOff.has(ev.relacionadoId)) throw conflict('El jugador que entra ya no puede participar en el partido');
+      if (sport.maxSubstitutions !== null) {
+        if (state.used[side].has(ev.relacionadoId)) throw conflict('El jugador que entra ya participó en el partido');
+        if (state.subs[side] >= sport.maxSubstitutions) throw conflict(`Se alcanzó el máximo de ${sport.maxSubstitutions} sustituciones`);
+      }
+    } else if (['GOL', 'AMARILLA', 'ROJA', 'CANASTA', 'FALTA'].includes(ev.tipo) && !onField.has(ev.jugadorId)) {
       throw conflict('El jugador no está en cancha');
     }
-    if (asistenciaId !== null) {
-      if (asistenciaId === jugadorId) throw badRequest('El asistente debe ser otro jugador');
-      if (!state.onField[side].has(asistenciaId)) throw conflict('El asistente no está en cancha');
+    if (ev.asistenciaId !== null) {
+      if (ev.asistenciaId === ev.jugadorId) throw badRequest('El asistente debe ser otro jugador');
+      if (!onField.has(ev.asistenciaId)) throw conflict('El asistente no está en cancha');
     }
 
+    const minuto = eventMinute(partido);
+    const periodo = sport.countdown ? partido.periodo : null;
     const insert = async (tipoEvento, descripcion = null) => {
       const { rows } = await db.query(
         `INSERT INTO deportivo.eventos_partido
-           (partido_id, jugador_id, asistencia_jugador_id, relacionado_jugador_id, tipo_evento, lado, minuto, descripcion, registrado_por)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id`,
-        [id, jugadorId, tipoEvento === 'GOL' ? asistenciaId : null, tipoEvento === 'SUSTITUCION' ? relacionadoId : null,
-          tipoEvento, lado, partido.minuto, descripcion, req.user.id]
+           (partido_id, jugador_id, asistencia_jugador_id, relacionado_jugador_id, tipo_evento, lado, minuto, periodo, valor,
+            descripcion, registrado_por)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id`,
+        [id, ev.jugadorId, tipoEvento === ev.tipo ? ev.asistenciaId : null, tipoEvento === 'SUSTITUCION' ? ev.relacionadoId : null,
+          tipoEvento, ev.lado, minuto, periodo, tipoEvento === 'CANASTA' ? ev.valor : null, descripcion, req.user.id]
       );
       return rows[0].id;
     };
 
-    const ids = [await insert(tipo)];
+    // Básquetbol: la falta que completa el límite deja al jugador fuera (5 faltas) o descalificado (2 técnicas).
+    let descripcion = null;
+    if (ev.tipo === 'FALTA' || ev.tipo === 'FALTA_TECNICA') {
+      const fouls = (state.fouls.get(ev.jugadorId) ?? 0) + 1;
+      const technicals = (state.technicals.get(ev.jugadorId) ?? 0) + (ev.tipo === 'FALTA_TECNICA' ? 1 : 0);
+      if (technicals >= sport.technicalLimit) descripcion = DISQUALIFIED;
+      else if (fouls >= sport.foulLimit) descripcion = FOULED_OUT;
+    }
+    const ids = [await insert(ev.tipo, descripcion)];
     // RF-26: la segunda amarilla genera automáticamente la roja.
-    if (tipo === 'AMARILLA' && (state.yellows.get(jugadorId) ?? 0) >= 1) ids.push(await insert('ROJA', DOUBLE_YELLOW));
-    // RF-29: el marcador se actualiza con cada gol.
-    if (tipo === 'GOL') {
+    if (ev.tipo === 'AMARILLA' && (state.yellows.get(ev.jugadorId) ?? 0) >= 1) ids.push(await insert('ROJA', DOUBLE_YELLOW));
+    // RF-29: el marcador se actualiza con cada gol o canasta.
+    if (ev.scores) {
+      const points = ev.tipo === 'CANASTA' ? ev.valor : 1;
       await db.query(
-        `UPDATE deportivo.resultados SET ${side === 'home' ? 'goles_local = goles_local + 1' : 'goles_visita = goles_visita + 1'}
+        `UPDATE deportivo.resultados SET ${side === 'home' ? 'goles_local = goles_local + $2' : 'goles_visita = goles_visita + $2'}
          WHERE partido_id = $1`,
-        [id]
+        [id, points]
       );
     }
     await db.query('UPDATE deportivo.partidos SET actualizado_en = now() WHERE id = $1', [id]);
@@ -416,9 +541,10 @@ const undoUltimoEvento = async (req, res) => {
     const toDelete = rows[0].descripcion === DOUBLE_YELLOW && rows[1] ? [rows[0], rows[1]] : [rows[0]];
     for (const e of toDelete) {
       await db.query('DELETE FROM deportivo.eventos_partido WHERE id = $1', [e.id]);
-      if (e.tipo_evento === 'GOL') {
+      if (e.tipo_evento === 'GOL' || e.tipo_evento === 'CANASTA') {
         const column = SIDES[e.lado] === 'home' ? 'goles_local' : 'goles_visita';
-        await db.query(`UPDATE deportivo.resultados SET ${column} = GREATEST(${column} - 1, 0) WHERE partido_id = $1`, [id]);
+        const points = e.tipo_evento === 'CANASTA' ? e.valor : 1;
+        await db.query(`UPDATE deportivo.resultados SET ${column} = GREATEST(${column} - $2, 0) WHERE partido_id = $1`, [id, points]);
       }
     }
   });
@@ -434,11 +560,17 @@ const finalizarPartido = async (req, res) => {
     if (!partido) throw notFound('Partido no encontrado');
     assertLive(partido);
     await assertActaAccess(req, partido);
+    if (!sportOf(partido.deporte).allowDraw) {
+      const { rows } = await db.query('SELECT goles_local, goles_visita FROM deportivo.resultados WHERE partido_id = $1', [id]);
+      const r = rows[0] ?? { goles_local: 0, goles_visita: 0 };
+      if (r.goles_local === r.goles_visita) throw conflict('En básquetbol no hay empates: juega una prórroga antes de cerrar el acta');
+    }
     await db.query(
       `UPDATE deportivo.partidos
-       SET estado = 'FINALIZADO', acta_cerrada_en = now(), acta_cerrada_por = $1, actualizado_en = now()
+       SET estado = 'FINALIZADO', reloj_segundos = $3, reloj_inicio = NULL,
+           acta_cerrada_en = now(), acta_cerrada_por = $1, actualizado_en = now()
        WHERE id = $2`,
-      [req.user.id, id]
+      [req.user.id, id, elapsedSeconds(partido)]
     );
   });
   const partido = await getPartido(id);
@@ -494,5 +626,5 @@ module.exports = {
   informeArbitral, getInforme,
   listPartidos, getPartido, listEventos,
   createPartido, createPartidosLote, updatePartido, suspenderPartido, recordatorioPartido,
-  iniciarPartido, setMinuto, addEvento, undoUltimoEvento, finalizarPartido,
+  iniciarPartido, relojPartido, siguientePeriodo, setMinuto, addEvento, undoUltimoEvento, finalizarPartido,
 };

@@ -258,7 +258,8 @@ function parseJugador(body) {
   let numero = null;
   if (body.numero !== undefined && body.numero !== null && body.numero !== '') {
     numero = Number(body.numero);
-    if (!Number.isInteger(numero) || numero < 1 || numero > 99) throw badRequest('El número debe estar entre 1 y 99');
+    // En básquetbol existe el número 0.
+    if (!Number.isInteger(numero) || numero < 0 || numero > 99) throw badRequest('El número debe estar entre 0 y 99');
   }
   const posicion = text(body.posicion, 'La posición', { max: POSITIONS_MAX, required: false });
   const fechaNacimiento = date(body.fecha_nacimiento, 'La fecha de nacimiento', { required: false });
