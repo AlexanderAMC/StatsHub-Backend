@@ -56,6 +56,10 @@ async function startFlowPayment(req, { tipo, monto, concepto, equipoId = null, t
   } catch (error) {
     await pool.query(`UPDATE pagos.transacciones SET estado = 'ANULADO', actualizado_en = now() WHERE id = $1`, [insert.rows[0].id]);
     console.error('Error creando el pago en Flow:', error.message, error.flow ?? '');
+    // 1620: Flow exige un correo real para enviar el comprobante (rechaza dominios inexistentes).
+    if (error.flow?.code === 1620) {
+      throw new AppError(400, `Flow rechazó el correo de tu cuenta (${correo}). Actualiza tu perfil con un correo real para poder pagar.`);
+    }
     throw new AppError(502, 'No se pudo crear el cobro en Flow. Intenta nuevamente.');
   }
 
