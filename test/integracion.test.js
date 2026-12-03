@@ -697,3 +697,15 @@ test('administración: datos personales protegidos, login fallido auditado y ses
   assert.equal(exp(tokens.admin), 2);
   assert.equal(exp(tokens.organizador), 8);
 });
+
+test('acta en vivo: un partido se puede pedir solo (refresco por partido en tiempo real)', opts, async () => {
+  const lista = await api('GET', '/partidos');
+  const elegido = lista.body[0];
+  const uno = await api('GET', `/partidos/${elegido.id}`);
+  assert.equal(uno.status, 200);
+  assert.equal(uno.body.id, elegido.id);
+  assert.equal(uno.body.goles_local, elegido.goles_local);
+  assert.ok('servidor_ahora' in uno.body && 'deporte' in uno.body, 'trae lo necesario para dibujar el reloj');
+  assert.equal((await api('GET', '/partidos/999999')).status, 404);
+  assert.equal((await api('GET', '/partidos/abc')).status, 400);
+});

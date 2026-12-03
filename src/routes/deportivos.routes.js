@@ -37,6 +37,7 @@ router.get('/equipos', equipos.listEquipos);
 router.get('/jugadores', optionalAuth, equipos.listJugadores); // con sesión de gestor incluye RUT y fecha de nacimiento
 router.get('/transferencias', equipos.listTransferencias);
 router.get('/partidos', partidos.listPartidos);
+router.get('/partidos/:id', partidos.showPartido);
 router.get('/eventos', partidos.listEventos);
 router.get('/tiempo-real', subscribe);
 router.get('/estadisticas/posiciones', estadisticas.posiciones);

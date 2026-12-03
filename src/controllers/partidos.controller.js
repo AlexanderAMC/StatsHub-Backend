@@ -40,6 +40,13 @@ const listPartidos = async (req, res) => {
   res.json(rows);
 };
 
+// Un solo partido: en vivo, cada navegador refresca solo el partido que cambió (no la lista completa).
+const showPartido = async (req, res) => {
+  const partido = await getPartido(positiveInt(req.params.id, 'El id'));
+  if (!partido) throw notFound('Partido no encontrado');
+  res.json(partido);
+};
+
 async function getPartido(id, db = pool, { lock = false } = {}) {
   const { rows } = await db.query(
     lock
@@ -624,7 +631,7 @@ const getInforme = async (req, res) => {
 
 module.exports = {
   informeArbitral, getInforme,
-  listPartidos, getPartido, listEventos,
+  listPartidos, getPartido, showPartido, listEventos,
   createPartido, createPartidosLote, updatePartido, suspenderPartido, recordatorioPartido,
   iniciarPartido, relojPartido, siguientePeriodo, setMinuto, addEvento, undoUltimoEvento, finalizarPartido,
 };
