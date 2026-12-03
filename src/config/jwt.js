@@ -1,6 +1,8 @@
 const MIN_SECRET_LENGTH = 32;
 const JWT_ALGORITHM = 'HS256';
 const JWT_EXPIRES_IN = '8h';
+// El administrador es la zona crítica del sistema: su sesión dura menos (una sesión robada sirve menos tiempo).
+const ADMIN_JWT_EXPIRES_IN = '2h';
 
 // Devuelve el secreto JWT o lanza un error si no está configurado.
 // No existe valor por defecto: un secreto conocido permitiría falsificar tokens.
@@ -21,4 +23,4 @@ function getJwtSecret() {
   return secret;
 }
 
-module.exports = { getJwtSecret, JWT_ALGORITHM, JWT_EXPIRES_IN, MIN_SECRET_LENGTH };
+module.exports = { getJwtSecret, JWT_ALGORITHM, JWT_EXPIRES_IN, ADMIN_JWT_EXPIRES_IN, MIN_SECRET_LENGTH };

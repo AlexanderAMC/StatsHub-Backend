@@ -10,6 +10,12 @@ const { isLeagueManager, assertTournamentAccess, assertTeamAccess, forbidden } =
 
 const UPLOADS_DIR = path.resolve(process.env.UPLOADS_DIR || path.join(__dirname, '..', '..', 'uploads'));
 const POSITIONS_MAX = 50;
+const MANAGE_PLAYERS = 'jugadores:gestionar';
+
+// El RUT y la fecha de nacimiento son datos personales (Ley 19.628): el listado público no los muestra;
+// solo quien gestiona jugadores (administración, organización, entrenador) los recibe.
+const canSeePrivatePlayerData = (req) => Boolean(req.user?.permissions?.includes(MANAGE_PLAYERS));
+const withoutPrivateData = ({ rut: _rut, fecha_nacimiento: _fecha, ...row }) => row;
 
 // ===================== EQUIPOS (RF-12, RF-13, RF-14) =====================
 
@@ -203,7 +209,7 @@ const PLAYER_SQL = `
 
 const listJugadores = async (req, res) => {
   const { rows } = await pool.query(`${PLAYER_SQL} ORDER BY j.nombre`);
-  res.json(rows);
+  res.json(canSeePrivatePlayerData(req) ? rows : rows.map(withoutPrivateData));
 };
 
 async function getJugador(id, db = pool) {
@@ -302,7 +308,10 @@ const updateJugador = async (req, res) => {
   const id = positiveInt(req.params.id, 'El id');
   const actual = await getJugador(id);
   if (!actual) throw notFound('Jugador no encontrado');
-  const j = parseJugador(req.body ?? {});
+  const body = req.body ?? {};
+  const j = parseJugador(body);
+  if (!('rut' in body)) j.rut = actual.rut;
+  if (!('fecha_nacimiento' in body)) j.fechaNacimiento = actual.fecha_nacimiento;
   try {
     await withTransaction(async (db) => {
       await assertCanManageTeam(req, actual.equipo_id, db);

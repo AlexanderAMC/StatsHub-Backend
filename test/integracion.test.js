@@ -659,3 +659,41 @@ test('básquetbol: reloj, cuartos, canastas de 1-2-3, 5 faltas, cambios, sin emp
   assert.equal(pred.body[0].modelo, 'puntos-normal-node');
   assert.ok(Math.abs(pred.body[0].local + pred.body[0].visita - 1) < 1e-6);
 });
+
+test('administración: datos personales protegidos, login fallido auditado y sesión corta de administrador', opts, async () => {
+  // RUT y fecha de nacimiento: ocultos sin sesión de gestor, visibles para quien gestiona jugadores.
+  const publico = await api('GET', '/jugadores');
+  assert.equal(publico.status, 200);
+  assert.ok(publico.body.length > 0);
+  assert.ok(publico.body.every((j) => !('rut' in j) && !('fecha_nacimiento' in j)), 'el listado público no expone RUT ni fecha');
+  const espectador = await api('GET', '/jugadores', { token: await newUser('publico@test.cl') });
+  assert.equal(espectador.status, 200);
+  assert.ok(espectador.body.every((j) => !('rut' in j)), 'un espectador tampoco los ve');
+  const gestor = await api('GET', '/jugadores', { token: tokens.organizador });
+  assert.ok(gestor.body.every((j) => 'rut' in j && 'fecha_nacimiento' in j), 'el organizador sí los recibe');
+
+  // Editar sin enviar RUT ni fecha no los borra.
+  const jugador = gestor.body.find((j) => j.rut);
+  if (jugador) {
+    const editado = await api('PUT', `/jugadores/${jugador.id}`, {
+      token: tokens.organizador, body: { nombre: `${jugador.nombre} (editado)`, numero: jugador.numero, posicion: jugador.posicion },
+    });
+    assert.equal(editado.status, 200, JSON.stringify(editado.body));
+    assert.equal(editado.body.rut, jugador.rut, 'el RUT se conserva');
+  }
+
+  // Un intento fallido sobre una cuenta existente queda en la bitácora.
+  assert.equal((await api('POST', '/auth/login', { body: { correo: 'organizador@statshub.cl', password: 'clave-equivocada-1' } })).status, 401);
+  const bitacora = await api('GET', '/auditoria?accion=LOGIN_FALLIDO', { token: tokens.admin });
+  assert.equal(bitacora.status, 200);
+  const filas = Array.isArray(bitacora.body) ? bitacora.body : (bitacora.body.registros ?? bitacora.body.items ?? bitacora.body.data ?? []);
+  assert.ok(filas.some((r) => r.accion === 'LOGIN_FALLIDO'), 'el login fallido se audita');
+
+  // La sesión de administrador dura 2 horas; la del resto, 8.
+  const exp = (token) => {
+    const p = JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString());
+    return (p.exp - p.iat) / 3600;
+  };
+  assert.equal(exp(tokens.admin), 2);
+  assert.equal(exp(tokens.organizador), 8);
+});

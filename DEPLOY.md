@@ -127,6 +127,17 @@ Crear el administrador (la contraseña no queda en ningún archivo):
 ADMIN_EMAIL=admin@statshub.cl ADMIN_PASSWORD='<contraseña segura>' npm run create-admin
 ```
 
+Cuentas de demostración (opcional, para una presentación): una por perfil (administrador, organizador,
+equipo, jugador, árbitro, estadígrafo y público), vinculadas a la liga de `seeds/06_demo_basquet.sql`.
+Con `--sql` no toca la base y escribe un SQL listo para pegar en una consola sin acceso directo (Railway):
+
+```bash
+DEMO_PASSWORD='<contraseña segura>' npm run create-demo-accounts
+DEMO_PASSWORD='<contraseña segura>' npm run create-demo-accounts -- --sql cuentas-demo.sql
+```
+
+Al terminar la presentación, desactívalas (bloque final del SQL generado, o desde Usuarios).
+
 Levantar los procesos con PM2:
 
 ```bash
@@ -214,6 +225,6 @@ Las migraciones se aplican **antes** de reiniciar la API. Cada repositorio tiene
 - [ ] `GET /api/salud` responde `ok`; `pm2 status` sin reinicios en bucle
 - [ ] Correo de recuperación de contraseña recibido de verdad (SMTP configurado)
 - [ ] Pago de prueba en Flow sandbox: el equipo pasa a "Inscrito" y el comprobante se ve
-- [ ] Administrador creado con `npm run create-admin`; sin cuentas de prueba (`seed --demo`) en producción
+- [ ] Administrador creado con `npm run create-admin`; sin cuentas de prueba (`seed --demo`) en producción; cuentas demo desactivadas tras la presentación
 - [ ] Snapshot de RDS verificado y restauración probada
 - [ ] CloudWatch: alarma de CPU > 70 % y de estado de la instancia (KPI-01)

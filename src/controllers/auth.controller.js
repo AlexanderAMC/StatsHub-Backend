@@ -4,7 +4,7 @@ const bcrypt = require('bcrypt');
 const { audit } = require('../utils/audit');
 const { sendMail } = require('../services/mailer');
 const jwt = require('jsonwebtoken');
-const { getJwtSecret, JWT_ALGORITHM, JWT_EXPIRES_IN } = require('../config/jwt');
+const { getJwtSecret, JWT_ALGORITHM, JWT_EXPIRES_IN, ADMIN_JWT_EXPIRES_IN } = require('../config/jwt');
 const { ROLES, DEFAULT_ROLE, ASSIGNABLE_ROLES, normalizeRole } = require('../config/roles');
 const { effectivePermissions } = require('../config/permissions');
 const { isUuid, isValidEmail, normalizeEmail, validateLogin, validateRegister } = require('../utils/validators');
@@ -27,7 +27,7 @@ const RESET_TOKEN_TTL_MS = 60 * 60 * 1000; // 1 hora
 const signToken = (usuario) =>
   jwt.sign({ id: usuario.id, rol: usuario.rol, tv: usuario.token_version ?? 0 }, getJwtSecret(), {
     algorithm: JWT_ALGORITHM,
-    expiresIn: JWT_EXPIRES_IN,
+    expiresIn: normalizeRole(usuario.rol) === ROLES.ADMIN ? ADMIN_JWT_EXPIRES_IN : JWT_EXPIRES_IN,
   });
 
 const sha256 = (value) => crypto.createHash('sha256').update(value).digest('hex');
@@ -79,6 +79,8 @@ const login = async (req, res) => {
 
     const passwordValido = await bcrypt.compare(password, usuario ? usuario.password_hash : DUMMY_HASH);
     if (!usuario || !passwordValido) {
+      // Intento fallido sobre una cuenta existente: queda en la bitácora (permite detectar ataques a un administrador).
+      if (usuario) audit(req, { accion: 'LOGIN_FALLIDO', tabla: 'seguridad.usuarios', registroId: usuario.id, usuarioId: usuario.id });
       return res.status(401).json({ error: INVALID_CREDENTIALS });
     }
 

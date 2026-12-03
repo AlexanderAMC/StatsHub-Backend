@@ -6,7 +6,8 @@
     "start": "node src/server.js",
     "dev": "nodemon --watch src --watch .env src/server.js",
     "test": "node --test \"test/**/*.test.js\"",
-    "create-admin": "node scripts/create-admin.js"
+    "create-admin": "node scripts/create-admin.js",
+    "create-demo-accounts": "node scripts/create-demo-accounts.js"
   },
   "keywords": [],
   "author": "",
