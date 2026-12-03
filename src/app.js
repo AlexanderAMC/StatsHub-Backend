@@ -7,11 +7,15 @@ const deportivosRoutes = require('./routes/deportivos.routes');
 const authRoutes = require('./routes/auth.routes');
 const { UPLOADS_DIR } = require('./controllers/equipos.controller');
 const { AppError, PG_ERRORS } = require('./utils/errors');
+const { apiLimiter } = require('./middleware/rateLimit');
 
 const app = express();
 
 // Detrás de Nginx / balanceador: req.ip toma la IP real del cliente (rate limiting y auditoría).
 if (process.env.TRUST_PROXY) app.set('trust proxy', Number(process.env.TRUST_PROXY) || process.env.TRUST_PROXY);
+// En Railway todas las peticiones pasan por su proxy: sin esto, req.ip sería la IP del proxy y los límites
+// de peticiones (login, API) se compartirían entre todos los usuarios. Railway define RAILWAY_ENVIRONMENT.
+else if (process.env.RAILWAY_ENVIRONMENT) app.set('trust proxy', 1);
 
 // Orígenes permitidos para CORS: FRONTEND_URL (separados por coma). Fuera de producción también se
 // acepta cualquier puerto de localhost, porque Vite cambia de puerto (5173, 5174…) si el suyo está ocupado.
@@ -54,7 +58,8 @@ app.get(['/', '/api/salud'], async (req, res) => {
   }
 });
 
-// Rutas
+// Rutas (con límite general de peticiones por IP; login y registro tienen además sus propios límites)
+app.use('/api', apiLimiter);
 app.use('/api/auth', authRoutes);
 app.use('/api', deportivosRoutes);
 

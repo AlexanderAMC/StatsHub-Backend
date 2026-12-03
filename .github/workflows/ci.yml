@@ -28,7 +28,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: ${{ github.repository_owner }}/StatsHub-Database
-          ref: develop
+          # Misma rama que el backend probado: main con main, develop con develop y, en un pull request,
+          # la rama de destino. Antes siempre usaba develop, que podía estar atrasada respecto de main.
+          ref: ${{ github.base_ref || github.ref_name }}
           path: StatsHub-Database
           token: ${{ secrets.DB_REPO_TOKEN || github.token }}
       - uses: actions/setup-node@v4

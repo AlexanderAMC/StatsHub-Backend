@@ -57,17 +57,19 @@ Crear archivo:
 Ejemplo:
 
 ```env
-PORT=5000
+PORT=3000
 
 DB_HOST=localhost
 DB_PORT=5432
 
-DB_NAME=statshub
+DB_NAME=statshub_deportivo
 
 DB_USER=postgres
-DB_PASSWORD=password
+DB_PASSWORD=<tu_contraseña>
 
-JWT_SECRET=MiClaveJWT
+# Obligatorio, mínimo 32 caracteres y distinto en cada entorno. Genera uno con:
+#   node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"
+JWT_SECRET=<genera-un-valor-aleatorio>
 ```
 
 ⚠ Nunca subir el archivo `.env`.

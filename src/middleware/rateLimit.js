@@ -70,4 +70,19 @@ const uploadLimiter = createRateLimiter({
   message: 'Demasiadas subidas de archivos. Intenta en unos minutos.',
 });
 
-module.exports = { createRateLimiter, loginLimiter, registerLimiter, forgotLimiter, uploadLimiter };
+// Límite general de la API por IP: frena el abuso y los barridos automatizados sin molestar el uso normal
+// (una pantalla hace unas 10-15 peticiones). Configurable con API_RATE_LIMIT (peticiones por 15 minutos).
+// No aplica a la conexión de tiempo real (es una sola petición larga), a las notificaciones de Flow
+// (vienen de sus servidores) ni al chequeo de salud. Desactivado en las pruebas automáticas.
+const API_EXEMPT = [/^\/tiempo-real$/, /^\/pagos\/flow\//, /^\/salud$/];
+const generalLimiter = createRateLimiter({
+  windowMs: FIFTEEN_MINUTES,
+  max: Number(process.env.API_RATE_LIMIT) || 600,
+  message: 'Demasiadas solicitudes desde tu conexión. Espera unos minutos e inténtalo de nuevo.',
+});
+const apiLimiter = (req, res, next) => {
+  if (process.env.NODE_ENV === 'test' || API_EXEMPT.some((re) => re.test(req.path))) return next();
+  return generalLimiter(req, res, next);
+};
+
+module.exports = { createRateLimiter, loginLimiter, registerLimiter, forgotLimiter, uploadLimiter, apiLimiter };
