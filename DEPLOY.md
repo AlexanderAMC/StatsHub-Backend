@@ -1,5 +1,31 @@
 # Despliegue de StatsHub Deportivo
 
+Hay dos formas de desplegar el sistema:
+
+1. **Railway** — despliegue actual (sección 0).
+2. **AWS** — arquitectura objetivo del proyecto de título (secciones 1 a 11).
+
+## 0. Despliegue actual: Railway
+
+| Servicio | URL |
+|---|---|
+| Frontend | https://statshub-frontend-production.up.railway.app |
+| Backend | https://statshub-backend-production.up.railway.app (`/api/salud` responde `ok`) |
+| PostgreSQL | Servicio Postgres de Railway (solo red privada) |
+
+- **Despliegue automático:** cada push a `main` de StatsHub-Backend o StatsHub-Frontend vuelve a construir y publicar ese servicio.
+- **Backend:** variables en el servicio, entre ellas `DATABASE_URL=${{Postgres.DATABASE_URL}}`, `JWT_SECRET`,
+  `FRONTEND_URL` (CORS), `API_PUBLIC_URL` (confirmación de Flow) y las claves de Flow. Railway define `RAILWAY_ENVIRONMENT`,
+  y con ella la API confía en su proxy para obtener la IP real del cliente (límites de peticiones).
+- **Frontend:** `VITE_API_URL` apunta a la URL pública del backend con `/api`; se lee al construir, así que un
+  cambio exige volver a desplegar.
+- **Base de datos:** no tiene URL pública, así que las migraciones no se ejecutan con `npm run migrate:up`.
+  Cada cambio de esquema se aplica pegando su SQL en Railway → Postgres → Database → Query. Lo mismo para las
+  cuentas demo: `npm run create-demo-accounts -- --sql archivo.sql` genera el SQL a pegar.
+- **Antes de una presentación:** comprobar `/api/salud`; después, desactivar las cuentas demo.
+
+---
+
 Guía para poner en producción los tres repositorios en AWS, siguiendo la arquitectura del
 proyecto de título: **EC2 (API + servicio de ML + Nginx) + RDS PostgreSQL**, con el frontend
 servido por Nginx en la misma instancia (opción simple) o por **S3 + CloudFront** (opción escalable).
@@ -182,8 +208,6 @@ sudo chmod 755 /var/www/statshub
 sudo nginx -t && sudo systemctl start nginx
 sudo certbot renew --dry-run
 ```
-
-Guía detallada con capturas de cada consola de AWS y del dominio: `GUIA-AWS-Y-DOMINIO.md` (carpeta del workspace).
 
 La configuración ya incluye: redirección a HTTPS, HSTS, cabeceras de seguridad, proxy sin buffer para
 el tiempo real (`/api/tiempo-real`), límite de peticiones por IP y caché de los archivos estáticos.

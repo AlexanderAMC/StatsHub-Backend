@@ -1,401 +1,109 @@
-# StatsHub Backend - Guía de Instalación
+# StatsHub Backend - Guía de instalación
 
-## Descripción
+Cómo levantar el backend en un equipo de desarrollo. Para producción, ver [DEPLOY.md](DEPLOY.md).
 
-Este documento describe el proceso de instalación y configuración del entorno de desarrollo para StatsHub Backend.
+## Requisitos
 
----
+| Herramienta | Versión |
+|---|---|
+| Node.js | 22.19.0 (definida en `.nvmrc`; con nvm: `nvm use`) |
+| PostgreSQL | 17 |
+| Git | Cualquier versión reciente |
+| Python | 3.12, solo si quieres el servicio de ML (opcional) |
 
-# Requisitos Previos
+## 1. Clonar los repositorios
 
-## Node.js
-
-Versión oficial:
-
-```text
-22.19.0
-```
-
-Verificar:
+El backend necesita la base de datos del repositorio StatsHub-Database. Conviene clonar ambos en la misma carpeta:
 
 ```bash
-node -v
+git clone https://github.com/AlexanderAMC/StatsHub-Database.git
+git clone https://github.com/AlexanderAMC/StatsHub-Backend.git
 ```
 
-Resultado esperado:
-
-```text
-v22.19.0
-```
-
----
-
-## npm
-
-Verificar:
+## 2. Crear la base de datos
 
 ```bash
-npm -v
-```
-
-Resultado esperado:
-
-```text
-10.9.3
-```
-
----
-
-## Git
-
-Verificar:
-
-```bash
-git --version
-```
-
----
-
-## PostgreSQL
-
-Versión oficial:
-
-```text
-17.11
-```
-
-Verificar:
-
-```bash
-psql --version
-```
-
-Resultado esperado:
-
-```text
-psql (PostgreSQL) 17.11
-```
-
----
-
-## Visual Studio Code
-
-Utilizar la versión más reciente disponible.
-
----
-
-# Clonar el Repositorio
-
-```bash
-git clone https://github.com/TU_ORGANIZACION/StatsHub-Backend.git
-```
-
-Ingresar al proyecto:
-
-```bash
-cd StatsHub-Backend
-```
-
----
-
-# Instalación de Dependencias
-
-Instalar todas las dependencias:
-
-```bash
+cd StatsHub-Database
+createdb -U postgres statshub_deportivo
+cp .env.example .env              # completar DB_PASSWORD
 npm install
+npm run migrate:up
+npm run seed                      # roles, usuarios de prueba sin acceso y categorías
+npm run seed -- --demo            # opcional: ligas de ejemplo de fútbol y básquetbol
 ```
 
----
-
-# Dependencias Oficiales
-
-## Express
+## 3. Configurar el backend
 
 ```bash
-npm install express
+cd ../StatsHub-Backend
+npm install
+cp .env.example .env
 ```
 
-## PostgreSQL Driver
+Completar en `.env` al menos:
+
+| Variable | Valor |
+|---|---|
+| `DB_PASSWORD` | Contraseña de PostgreSQL (o `DATABASE_URL`, que tiene prioridad sobre `DB_*`) |
+| `JWT_SECRET` | Obligatorio, mínimo 32 caracteres: `node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"` |
+
+El resto de las variables está explicado en `.env.example`. Sin `SMTP_HOST`, los correos se escriben en
+la consola; sin claves de Flow, los pagos no están disponibles; sin el servicio de ML, la predicción usa
+el modelo local.
+
+## 4. Crear las cuentas
 
 ```bash
-npm install pg
+# Administrador (PowerShell: $env:ADMIN_EMAIL="..."; $env:ADMIN_PASSWORD="..."; npm run create-admin)
+ADMIN_EMAIL=admin@statshub.cl ADMIN_PASSWORD='<contraseña segura de 12+ caracteres>' npm run create-admin
+
+# Opcional: una cuenta por perfil, vinculada a la liga de básquetbol de ejemplo
+DEMO_PASSWORD='<contraseña segura de 12+ caracteres>' npm run create-demo-accounts
 ```
 
-## CORS
+## 5. Ejecutar
 
 ```bash
-npm install cors
+npm run dev        # http://localhost:3000 (reinicia al cambiar src/ o .env)
 ```
 
-## Dotenv
+Comprobar: `http://localhost:3000/api/salud` debe responder `{"estado":"ok","servicio":"StatsHub API"}`.
+
+El frontend (StatsHub-Frontend) espera la API en `http://localhost:3000/api`; CORS permite
+`http://localhost:5173` por defecto.
+
+### Servicio de ML (opcional)
 
 ```bash
-npm install dotenv
+cd ml-service
+python -m venv .venv
+.venv/Scripts/pip install -r requirements.txt     # en Linux/macOS: .venv/bin/pip
+.venv/Scripts/python app.py                       # escucha en http://127.0.0.1:8000 (GET /health)
 ```
 
-## Nodemon (Desarrollo)
-
-```bash
-npm install --save-dev nodemon
-```
-
----
-
-# Variables de Entorno
-
-Crear archivo:
-
-```text
-.env
-```
-
-Contenido:
-
-```env
-PORT=3000
-
-DB_HOST=localhost
-DB_PORT=5432
-DB_NAME=statshub_deportivo
-DB_USER=postgres
-DB_PASSWORD=TU_PASSWORD
-```
-
----
-
-# Archivo .env.example
-
-El repositorio incluye:
-
-```text
-.env.example
-```
-
-Contenido:
-
-```env
-PORT=3000
-
-DB_HOST=localhost
-DB_PORT=5432
-DB_NAME=statshub_deportivo
-DB_USER=postgres
-DB_PASSWORD=CAMBIAR_PASSWORD
-```
-
----
-
-# Ejecutar el Proyecto
-
-Modo desarrollo:
-
-```bash
-npm run dev
-```
-
----
-
-# Ejecutar en Producción
-
-```bash
-npm start
-```
-
----
-
-# Pruebas
+## 6. Pruebas
 
 ```bash
 npm test
 ```
 
----
-
-# Base de Datos
-
-Antes de ejecutar el backend se debe:
-
-1. Instalar PostgreSQL.
-2. Crear la base de datos:
-
-```sql
-CREATE DATABASE statshub_deportivo;
-```
-
-3. Ejecutar los scripts del repositorio Database.
-
----
-
-# Estructura Recomendada
-
-```text
-src/
-│
-├── config/
-├── controllers/
-├── services/
-├── repositories/
-├── routes/
-├── middleware/
-├── models/
-├── database/
-└── app.js
-```
-
----
-
-# Arquitectura del Proyecto
-
-El proyecto utiliza arquitectura de 3 capas:
-
-```text
-Presentación (Routes / Controllers)
-        ↓
-Lógica de Negocio (Services)
-        ↓
-Acceso a Datos (Repositories)
-```
-
-Reglas:
-
-- Los Controllers no acceden directamente a la base de datos.
-- Los Services contienen la lógica de negocio.
-- Los Repositories ejecutan consultas SQL.
-
----
-
-# Actualización del Proyecto
-
-Obtener cambios:
+Sin `TEST_DATABASE_URL` se ejecutan solo las pruebas unitarias. Para incluir las de integración, crea
+una base **desechable** cuyo nombre contenga `test` (las pruebas borran y recrean su esquema):
 
 ```bash
-git pull origin develop
+createdb -U postgres statshub_test
+TEST_DATABASE_URL=postgres://postgres:<clave>@localhost:5432/statshub_test npm test
 ```
 
-Actualizar dependencias:
+Las pruebas de integración aplican las migraciones de `../StatsHub-Database`. El CI de GitHub Actions
+(`.github/workflows/ci.yml`) ejecuta lo mismo contra PostgreSQL 17, más las pruebas del servicio de ML.
 
-```bash
-npm install
-```
+## Solución de problemas
 
----
-
-# Estructura de Ramas
-
-No realizar commits directamente sobre:
-
-```text
-main
-```
-
-ni sobre:
-
-```text
-develop
-```
-
-Cada integrante trabajará exclusivamente en su rama:
-
-```text
-feature-AlexanderMendez
-feature-DanielPincheira
-feature-NombreIntegrante
-```
-
----
-
-# Reglas de Dependencias
-
-No ejecutar:
-
-```bash
-npm update
-```
-
-No ejecutar:
-
-```bash
-npm install paquete@latest
-```
-
-Sin aprobación del líder.
-
----
-
-# Archivos Importantes
-
-Nunca eliminar:
-
-```text
-package.json
-```
-
-```text
-package-lock.json
-```
-
-```text
-.env.example
-```
-
-```text
-.nvmrc
-```
-
----
-
-# Instalación Inicial
-
-```bash
-git clone URL_DEL_REPOSITORIO
-```
-
-```bash
-cd StatsHub-Backend
-```
-
-```bash
-npm install
-```
-
-```bash
-npm run dev
-```
-
----
-
-# Solución de Problemas
-
-Eliminar dependencias:
-
-```bash
-rm -rf node_modules
-```
-
-Eliminar lock:
-
-```bash
-rm package-lock.json
-```
-
-Instalar nuevamente:
-
-```bash
-npm install
-```
-
----
-
-# Versiones Oficiales
-
-| Herramienta | Versión |
-|-------------|----------|
-| Node.js | 22.19.0 |
-| npm | 10.9.3 |
-| PostgreSQL | 17.11 |
-| Express | Última versión definida en package-lock.json |
-| pg | Última versión definida en package-lock.json |
-| cors | Última versión definida en package-lock.json |
-| dotenv | Última versión definida en package-lock.json |
-| nodemon | Última versión definida en package-lock.json |
+| Síntoma | Causa probable |
+|---|---|
+| El servidor no arranca y menciona `JWT_SECRET` | Falta o tiene menos de 32 caracteres |
+| `ECONNREFUSED 127.0.0.1:5432` o `password authentication failed` | PostgreSQL apagado o `DB_*` incorrectos |
+| `relation "seguridad.usuarios" does not exist` | Faltan las migraciones (`npm run migrate:up` en StatsHub-Database) |
+| El navegador muestra errores de CORS | El origen del frontend no está en `FRONTEND_URL` |
+| `bcrypt` falla al instalar | Reinstalar con `npm rebuild bcrypt` |

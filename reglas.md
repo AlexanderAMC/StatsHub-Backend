@@ -6,21 +6,22 @@ API REST oficial de StatsHub Deportivo.
 
 # Tecnologías
 
-- Node.js
-- Express
-- PostgreSQL
-- JWT
-- bcrypt
+- Node.js 22 + Express 5
+- PostgreSQL 17 (`pg`)
+- JWT y bcrypt
+- helmet, CORS y límite de peticiones
 - dotenv
+
+Detalle en el [README](README.md).
 
 ---
 
 # Requisitos
 
-- Node.js 22+
-- npm 10+
-- PostgreSQL 17+
+- Node.js 22.19.0 (`.nvmrc`)
+- PostgreSQL 17
 - Git
+- Python 3.12 (solo para el servicio de ML, opcional)
 
 ---
 
@@ -48,29 +49,19 @@ npm install
 
 # Configuración
 
-Crear archivo:
+Copiar la plantilla y completarla (cada variable está explicada en el archivo):
 
-```env
-.env
+```bash
+cp .env.example .env
 ```
 
-Ejemplo:
+Obligatorias: `DB_PASSWORD` (o `DATABASE_URL`) y `JWT_SECRET` (mínimo 32 caracteres, distinto en cada entorno):
 
-```env
-PORT=3000
-
-DB_HOST=localhost
-DB_PORT=5432
-
-DB_NAME=statshub_deportivo
-
-DB_USER=postgres
-DB_PASSWORD=<tu_contraseña>
-
-# Obligatorio, mínimo 32 caracteres y distinto en cada entorno. Genera uno con:
-#   node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"
-JWT_SECRET=<genera-un-valor-aleatorio>
+```bash
+node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"
 ```
+
+Guía completa en [INSTALACION.md](INSTALACION.md).
 
 ⚠ Nunca subir el archivo `.env`.
 
@@ -84,10 +75,10 @@ Modo desarrollo:
 npm run dev
 ```
 
-Modo normal:
+Producción:
 
 ```bash
-node src/server.js
+npm start
 ```
 
 ---
@@ -100,17 +91,7 @@ Ejecutar pruebas:
 npm test
 ```
 
-Modo observación:
-
-```bash
-npm run test:watch
-```
-
-Cobertura:
-
-```bash
-npm run test:coverage
-```
+Las pruebas de integración necesitan `TEST_DATABASE_URL` apuntando a una base desechable (ver [INSTALACION.md](INSTALACION.md)); sin ella se omiten.
 
 ---
 
@@ -194,12 +175,12 @@ Checklist:
 
 # Estándares Backend
 
-- Controllers separados
-- Routes separadas
-- Middleware separado
-- Validaciones obligatorias
-- Manejo de errores obligatorio
-- Uso de variables de entorno obligatorio
+- Rutas en `src/routes/`, lógica en `src/controllers/`, middleware en `src/middleware/`
+- Permisos verificados en el servidor en cada ruta (`can(...)` / `requirePermission`)
+- Validaciones obligatorias (`src/utils/http.js` y `src/utils/validators.js`)
+- Manejo de errores con `AppError` (`src/utils/errors.js`)
+- Uso de variables de entorno obligatorio (nunca credenciales en el código)
+- Cada cambio con su prueba en `test/`
 
 ---
 
