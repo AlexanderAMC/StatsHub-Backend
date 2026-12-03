@@ -412,6 +412,32 @@ test('un torneo con cobros no se elimina (no se pierden pagos); uno vacío sí',
 
 // ======================= PLANES, PROPIEDAD, COBROS Y OFICIALES =======================
 
+test('confirmación de Flow: 503 sin configurar, 400 si Flow rechaza el token y 500 si Flow falla', opts, async () => {
+  const confirmar = (token) => fetch(`http://127.0.0.1:${server.address().port}/api/pagos/flow/confirmacion`, {
+    method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ token }),
+  });
+  assert.equal((await confirmar('tok-x')).status, 503, 'sin credenciales no se consulta a Flow');
+
+  Object.assign(process.env, { FLOW_API_KEY: 'k', FLOW_SECRET_KEY: 's', FLOW_API_URL: 'https://flow.test/api' });
+  const realFetch = global.fetch;
+  global.fetch = async (input, init) => {
+    const target = String(input);
+    if (!target.startsWith('https://flow.test/api')) return realFetch(input, init);
+    const caida = new URL(target).searchParams.get('token') === 'tok-caida';
+    return new Response(JSON.stringify({ code: caida ? 500 : 105, message: caida ? 'Internal error' : 'Invalid token' }), {
+      status: caida ? 500 : 400, headers: { 'Content-Type': 'application/json' },
+    });
+  };
+  try {
+    assert.equal((await confirmar('tok-inexistente')).status, 400);
+    assert.equal((await confirmar('tok-caida')).status, 500, 'una falla de Flow responde 500 para que reintente');
+  } finally {
+    global.fetch = realFetch;
+    delete process.env.FLOW_API_KEY;
+    delete process.env.FLOW_SECRET_KEY;
+  }
+});
+
 // Simula Flow: guarda el monto de cada orden y responde "pagado" al consultar el estado.
 let flowSeq = 0; // tokens únicos entre llamadas (como los de Flow)
 async function withFlow(fn) {

@@ -168,12 +168,19 @@ async function syncPayment(token) {
 const confirmacionFlow = async (req, res) => {
   const token = req.body?.token;
   if (typeof token !== 'string' || !token || token.length > 255) return res.status(400).send('token requerido');
+  // Sin credenciales no hay pagos que confirmar: no se consulta a Flow.
+  if (!flow.isConfigured()) return res.status(503).send('Flow no configurado');
   try {
     await syncPayment(token);
     return res.status(200).send('OK');
   } catch (error) {
+    // Flow rechazó el token (no existe o no es de este comercio): reintentar no cambiaría nada.
+    if (error.status >= 400 && error.status < 500) {
+      console.warn(`Confirmación de Flow con token rechazado (${error.status}): ${error.message}`);
+      return res.status(400).send('token inválido');
+    }
     console.error('Error confirmando pago de Flow:', error.message);
-    return res.status(500).send('ERROR'); // Flow reintenta la confirmación más tarde
+    return res.status(500).send('ERROR'); // falla transitoria: Flow reintenta la confirmación más tarde
   }
 };
 

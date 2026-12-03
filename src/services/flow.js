@@ -41,6 +41,7 @@ async function call(method, path, params) {
   if (!response.ok) {
     const error = new Error(data.message || `Flow respondió ${response.status}`);
     error.flow = data;
+    error.status = response.status; // 4xx: Flow rechazó la petición (p. ej. token inexistente)
     throw error;
   }
   return data;
