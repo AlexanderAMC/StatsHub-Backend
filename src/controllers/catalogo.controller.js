@@ -188,17 +188,40 @@ const updateTorneo = async (req, res) => {
   }
 };
 
+// Un torneo con partidos, cobros, pagos o liquidaciones guarda historial deportivo y contable:
+// no se borra (los cobros se eliminarían en cascada), se cambia a "Cancelado".
 const deleteTorneo = async (req, res) => {
   const id = positiveInt(req.params.id, 'El id');
   await assertTournamentAccess(req, id);
+  const { rows } = await pool.query(
+    `SELECT EXISTS (SELECT 1 FROM deportivo.torneos WHERE id = $1) AS existe,
+            (SELECT count(*) FROM deportivo.partidos WHERE torneo_id = $1)::int AS partidos,
+            (SELECT count(*) FROM pagos.cobros WHERE torneo_id = $1)::int AS cobros,
+            (SELECT count(*) FROM pagos.transacciones WHERE torneo_id = $1)::int AS pagos,
+            (SELECT count(*) FROM pagos.liquidaciones WHERE torneo_id = $1)::int AS liquidaciones`,
+    [id]
+  );
+  const uso = rows[0];
+  if (!uso.existe) throw notFound('Torneo no encontrado');
+  const asociados = [
+    [uso.partidos, 'partido', 'partidos'],
+    [uso.cobros, 'cobro', 'cobros'],
+    [uso.pagos, 'pago', 'pagos'],
+    [uso.liquidaciones, 'liquidación', 'liquidaciones'],
+  ].filter(([n]) => n > 0).map(([n, uno, varios]) => `${n} ${n === 1 ? uno : varios}`);
+  if (asociados.length > 0) {
+    throw conflict(`El torneo tiene ${asociados.join(', ')}: cámbialo a "Cancelado" en vez de eliminarlo`);
+  }
   try {
     const { rowCount } = await pool.query('DELETE FROM deportivo.torneos WHERE id = $1', [id]);
     if (rowCount === 0) throw notFound('Torneo no encontrado');
     audit(req, { accion: 'ELIMINAR_TORNEO', tabla: 'deportivo.torneos', registroId: id });
     res.status(204).end();
   } catch (error) {
-    if (error.code === PG_ERRORS.FOREIGN_KEY_VIOLATION) {
-      throw conflict('El torneo tiene partidos registrados: cámbialo a "Cancelado" en vez de eliminarlo');
+    // Cualquier otra regla de integridad (clase 23) es un conflicto del dato, no un error del servidor.
+    if (typeof error.code === 'string' && error.code.startsWith('23')) {
+      console.error(`No se pudo eliminar el torneo ${id}: ${error.code} ${error.constraint ?? ''} ${error.message}`);
+      throw conflict('El torneo tiene información asociada: cámbialo a "Cancelado" en vez de eliminarlo');
     }
     throw error;
   }

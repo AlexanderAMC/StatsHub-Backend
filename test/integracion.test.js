@@ -390,6 +390,25 @@ test('un torneo con partidos no se elimina: se cancela', opts, async () => {
   assert.equal((await api('PUT', `/torneos/${t.id}`, { token: tokens.organizador, body: { nombre: 'Otro', categoria_id: t.categoria_id, fecha_inicio: '2026-01-01' } })).status, 409);
 });
 
+test('un torneo con cobros no se elimina (no se pierden pagos); uno vacío sí', opts, async () => {
+  const crear = (nombre) => api('POST', '/torneos', { token: tokens.organizador, body: { nombre, categoria: 'Sub-20', fecha_inicio: '2026-08-01' } });
+  const conCobro = (await crear('Torneo con cobro')).body;
+  const equipo = await api('POST', '/equipos', { token: tokens.organizador, body: { nombre: 'Equipo con cobro', torneo_id: conCobro.id } });
+  assert.equal(equipo.status, 201, JSON.stringify(equipo.body));
+  await pool.query(
+    `INSERT INTO pagos.cobros (torneo_id, equipo_id, tipo, concepto, monto, estado) VALUES ($1, $2, 'INSCRIPCION', 'Inscripción', 15000, 'PAGADO')`,
+    [conCobro.id, equipo.body.id]
+  );
+  const del = await api('DELETE', `/torneos/${conCobro.id}`, { token: tokens.organizador });
+  assert.equal(del.status, 409);
+  assert.match(del.body.error, /1 cobro/);
+  assert.equal((await pool.query('SELECT count(*)::int AS n FROM pagos.cobros WHERE torneo_id = $1', [conCobro.id])).rows[0].n, 1);
+
+  const vacio = (await crear('Torneo vacío')).body;
+  assert.equal((await api('DELETE', `/torneos/${vacio.id}`, { token: tokens.organizador })).status, 204);
+  assert.equal((await api('DELETE', `/torneos/${vacio.id}`, { token: tokens.organizador })).status, 404);
+});
+
 
 // ======================= PLANES, PROPIEDAD, COBROS Y OFICIALES =======================
 
