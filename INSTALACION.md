@@ -47,8 +47,8 @@ Completar en `.env` al menos:
 | `DB_PASSWORD` | Contraseña de PostgreSQL (o `DATABASE_URL`, que tiene prioridad sobre `DB_*`) |
 | `JWT_SECRET` | Obligatorio, mínimo 32 caracteres: `node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"` |
 
-El resto de las variables está explicado en `.env.example`. Sin `SMTP_HOST`, los correos se escriben en
-la consola; sin claves de Flow, los pagos no están disponibles; sin el servicio de ML, la predicción usa
+El resto de las variables está explicado en `.env.example`. Sin proveedor de correo (`BREVO_API_KEY` o
+`SMTP_HOST`), los correos se escriben en la consola; sin claves de Flow, los pagos no están disponibles; sin el servicio de ML, la predicción usa
 el modelo local.
 
 ## 4. Crear las cuentas

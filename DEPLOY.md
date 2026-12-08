@@ -17,6 +17,9 @@ Hay dos formas de desplegar el sistema:
 - **Backend:** variables en el servicio, entre ellas `DATABASE_URL=${{Postgres.DATABASE_URL}}`, `JWT_SECRET`,
   `FRONTEND_URL` (CORS), `API_PUBLIC_URL` (confirmación de Flow) y las claves de Flow. Railway define `RAILWAY_ENVIRONMENT`,
   y con ella la API confía en su proxy para obtener la IP real del cliente (límites de peticiones).
+- **Correo:** Railway bloquea el SMTP saliente en los planes Free, Trial y Hobby, así que la recuperación de
+  contraseña usa la API HTTPS de Brevo: `BREVO_API_KEY` y `MAIL_FROM` con un remitente verificado en Brevo
+  (por ejemplo `StatsHub Deportivo <correo@gmail.com>`). Sin ellas el correo no se envía.
 - **Frontend:** `VITE_API_URL` apunta a la URL pública del backend con `/api`; se lee al construir, así que un
   cambio exige volver a desplegar.
 - **Base de datos:** no tiene URL pública, así que las migraciones no se ejecutan con `npm run migrate:up`.
@@ -144,7 +147,7 @@ Variables de producción en `.env` (ver `.env.example`):
 | `JWT_SECRET` | `node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"` |
 | `UPLOADS_DIR` | `/var/www/statshub/uploads` |
 | `ML_SERVICE_URL` | `http://127.0.0.1:8000` |
-| `SMTP_*`, `MAIL_FROM` | proveedor de correo (Amazon SES, Gmail Workspace, etc.) |
+| `BREVO_API_KEY` o `SMTP_*`, y `MAIL_FROM` | proveedor de correo (Brevo por API, o SMTP: Amazon SES, Gmail Workspace, etc.) |
 | `FLOW_API_URL`, `FLOW_API_KEY`, `FLOW_SECRET_KEY` | credenciales de Flow (primero sandbox) |
 
 Crear el administrador (la contraseña no queda en ningún archivo):
@@ -247,7 +250,7 @@ Las migraciones se aplican **antes** de reiniciar la API. Cada repositorio tiene
 - [ ] RDS sin acceso público; puerto 22 de la EC2 restringido a tu IP
 - [ ] HTTPS activo y `http://` redirige a `https://`
 - [ ] `GET /api/salud` responde `ok`; `pm2 status` sin reinicios en bucle
-- [ ] Correo de recuperación de contraseña recibido de verdad (SMTP configurado)
+- [ ] Correo de recuperación de contraseña recibido de verdad (Brevo o SMTP configurado)
 - [ ] Pago de prueba en Flow sandbox: el equipo pasa a "Inscrito" y el comprobante se ve
 - [ ] Administrador creado con `npm run create-admin`; sin cuentas de prueba (`seed --demo`) en producción; cuentas demo desactivadas tras la presentación
 - [ ] Snapshot de RDS verificado y restauración probada

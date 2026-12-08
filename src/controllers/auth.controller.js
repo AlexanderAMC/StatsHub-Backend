@@ -376,11 +376,16 @@ const forgotPassword = async (req, res) => {
     );
     const base = (process.env.FRONTEND_PUBLIC_URL || (process.env.FRONTEND_URL || 'http://localhost:5173').split(',')[0]).replace(/\/$/, '');
     const link = `${base}/restablecer?token=${token}`;
-    await sendMail({
-      to: correo,
-      subject: 'Restablecer tu contraseña de StatsHub Deportivo',
-      text: `Hola ${rows[0].nombre}:\n\nPara crear una nueva contraseña abre este enlace (válido por 1 hora):\n${link}\n\nSi no lo solicitaste, ignora este correo.`,
-    });
+    try {
+      await sendMail({
+        to: correo,
+        subject: 'Restablecer tu contraseña de StatsHub Deportivo',
+        text: `Hola ${rows[0].nombre}:\n\nPara crear una nueva contraseña abre este enlace (válido por 1 hora):\n${link}\n\nSi no lo solicitaste, ignora este correo.`,
+      });
+    } catch (error) {
+      // Se registra sin el enlace y se responde igual: un error solo para correos existentes los revelaría.
+      console.error(`No se pudo enviar el correo de recuperación: ${error.message}`);
+    }
     audit(req, { accion: 'SOLICITUD_RESET_PASSWORD', tabla: 'seguridad.usuarios', registroId: rows[0].id, usuarioId: rows[0].id });
   }
   return res.json({ mensaje: GENERIC_RESET_MESSAGE });

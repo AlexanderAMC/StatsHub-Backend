@@ -297,6 +297,37 @@ test('seguridad: recuperación de contraseña con enlace de un solo uso', opts, 
   assert.equal((await api('POST', '/auth/login', { body: { correo: 'eva@test.cl', password: 'clave-nueva-3' } })).status, 200);
 });
 
+test('recuperación de contraseña: se envía por Brevo y, si falla, responde igual sin dejar el enlace en el log', opts, async () => {
+  // Una sola solicitud: el límite de recuperación (5 por hora) lo comparte con la prueba anterior.
+  const realFetch = global.fetch;
+  const prev = process.env.BREVO_API_KEY;
+  process.env.BREVO_API_KEY = 'clave-test';
+  const sent = [];
+  global.fetch = async (input, init) => {
+    if (!String(input).startsWith('https://api.brevo.com/')) return realFetch(input, init);
+    sent.push({ key: init.headers['api-key'], body: JSON.parse(init.body) });
+    return new Response(JSON.stringify({ message: 'caído' }), { status: 500 });
+  };
+  const errors = [];
+  const realError = console.error;
+  console.error = (...a) => errors.push(a.join(' '));
+  try {
+    const res = await api('POST', '/auth/forgot-password', { body: { correo: 'eva@test.cl' } });
+    assert.equal(res.status, 200, 'una falla del proveedor no se nota');
+    assert.deepEqual(Object.keys(res.body), ['mensaje'], 'misma respuesta genérica que si el correo no existiera');
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0].key, 'clave-test');
+    assert.deepEqual(sent[0].body.to, [{ email: 'eva@test.cl' }]);
+    assert.match(sent[0].body.textContent, /\/restablecer\?token=[0-9a-f]{64}/);
+    assert.ok(errors.some((e) => e.includes('No se pudo enviar')));
+    assert.ok(errors.every((e) => !e.includes('token=')), 'el enlace no queda en el log');
+  } finally {
+    console.error = realError;
+    global.fetch = realFetch;
+    if (prev === undefined) delete process.env.BREVO_API_KEY; else process.env.BREVO_API_KEY = prev;
+  }
+});
+
 test('administración: crear y editar usuarios con rol', opts, async () => {
   const nuevo = await api('POST', '/auth/users', { token: tokens.admin, body: { nombre: 'Sergio', apellido: 'Stats', correo: 'sergio@test.cl', password: 'clave-segura-9', rol: 'estadigrafo' } });
   assert.equal(nuevo.status, 201);

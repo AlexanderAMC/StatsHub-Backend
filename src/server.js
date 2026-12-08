@@ -15,11 +15,11 @@ if (process.env.NODE_ENV === 'production') {
     ['FRONTEND_URL', 'CORS bloqueará al frontend'],
     ['FRONTEND_PUBLIC_URL', 'los enlaces de recuperación de contraseña y el retorno de Flow usarán FRONTEND_URL'],
     ['API_PUBLIC_URL', 'Flow no podrá notificar los pagos'],
-    ['SMTP_HOST', 'los correos de recuperación solo se escribirán en el log'],
+    ['MAIL', 'no se enviarán los correos de recuperación de contraseña (configura BREVO_API_KEY)'],
     ['FLOW_API_KEY', 'los pagos con Flow estarán desactivados'],
     ['ML_SERVICE_URL', 'las predicciones usarán el modelo local de Node'],
-  ].filter(([name]) => !process.env[name]);
-  for (const [name, effect] of missing) console.warn(`⚠️  Falta ${name}: ${effect}.`);
+  ].filter(([name]) => (name === 'MAIL' ? !process.env.BREVO_API_KEY && !process.env.SMTP_HOST : !process.env[name]));
+  for (const [name, effect] of missing) console.warn(`⚠️  Falta ${name === 'MAIL' ? 'proveedor de correo' : name}: ${effect}.`);
 }
 
 const app = require('./app');
