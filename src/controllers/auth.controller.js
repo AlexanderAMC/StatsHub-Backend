@@ -3,6 +3,7 @@ const pool = require('../config/database');
 const bcrypt = require('bcrypt');
 const { audit } = require('../utils/audit');
 const { sendMail } = require('../services/mailer');
+const { resetPasswordEmail } = require('../services/emailTemplates');
 const jwt = require('jsonwebtoken');
 const { getJwtSecret, JWT_ALGORITHM, JWT_EXPIRES_IN, ADMIN_JWT_EXPIRES_IN } = require('../config/jwt');
 const { ROLES, DEFAULT_ROLE, ASSIGNABLE_ROLES, normalizeRole } = require('../config/roles');
@@ -379,8 +380,7 @@ const forgotPassword = async (req, res) => {
     try {
       await sendMail({
         to: correo,
-        subject: 'Restablecer tu contraseña de StatsHub Deportivo',
-        text: `Hola ${rows[0].nombre}:\n\nPara crear una nueva contraseña abre este enlace (válido por 1 hora):\n${link}\n\nSi no lo solicitaste, ignora este correo.`,
+        ...resetPasswordEmail({ nombre: rows[0].nombre, link, horas: RESET_TOKEN_TTL_MS / 3600000, appUrl: base }),
       });
     } catch (error) {
       // Se registra sin el enlace y se responde igual: un error solo para correos existentes los revelaría.

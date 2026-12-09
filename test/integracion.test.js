@@ -319,6 +319,8 @@ test('recuperación de contraseña: se envía por Brevo y, si falla, responde ig
     assert.equal(sent[0].key, 'clave-test');
     assert.deepEqual(sent[0].body.to, [{ email: 'eva@test.cl' }]);
     assert.match(sent[0].body.textContent, /\/restablecer\?token=[0-9a-f]{64}/);
+    assert.match(sent[0].body.htmlContent, /Crear nueva contraseña/, 'va también la versión con diseño');
+    assert.match(sent[0].body.subject, /StatsHub Deportivo/);
     assert.ok(errors.some((e) => e.includes('No se pudo enviar')));
     assert.ok(errors.every((e) => !e.includes('token=')), 'el enlace no queda en el log');
   } finally {
@@ -760,9 +762,14 @@ test('administración: datos personales protegidos, login fallido auditado y ses
 
   // Un intento fallido sobre una cuenta existente queda en la bitácora.
   assert.equal((await api('POST', '/auth/login', { body: { correo: 'organizador@statshub.cl', password: 'clave-equivocada-1' } })).status, 401);
-  const bitacora = await api('GET', '/auditoria?accion=LOGIN_FALLIDO', { token: tokens.admin });
-  assert.equal(bitacora.status, 200);
-  const filas = Array.isArray(bitacora.body) ? bitacora.body : (bitacora.body.registros ?? bitacora.body.items ?? bitacora.body.data ?? []);
+  // La bitácora se escribe sin bloquear la respuesta del login: se espera hasta 2 s a que aparezca.
+  let filas = [];
+  for (let i = 0; i < 20 && !filas.some((r) => r.accion === 'LOGIN_FALLIDO'); i++) {
+    if (i) await new Promise((r) => setTimeout(r, 100));
+    const bitacora = await api('GET', '/auditoria?accion=LOGIN_FALLIDO', { token: tokens.admin });
+    assert.equal(bitacora.status, 200);
+    filas = Array.isArray(bitacora.body) ? bitacora.body : (bitacora.body.registros ?? bitacora.body.items ?? bitacora.body.data ?? []);
+  }
   assert.ok(filas.some((r) => r.accion === 'LOGIN_FALLIDO'), 'el login fallido se audita');
 
   // La sesión de administrador dura 2 horas; la del resto, 8.
